@@ -1,0 +1,6 @@
+{
+  "name": "Peewee Block",
+  "description": "Privacy-first personal Android security app with local domain management, consent-based Accessibility Guard, and PIN-locked controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

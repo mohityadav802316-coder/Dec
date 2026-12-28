@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Peewee Block</string>
+    <string name="app_brand_caps">PEEWEE BLOCK</string>
+    <string name="app_edition">PERSONAL GUARD V2.0</string>
+    <string name="guard_service_label">Peewee Block Accessibility Guard</string>
+    <string name="accessibility_service_description">केवल आपकी सहमति से Settings, App Info, System UI और समर्थित Browser के इवेंट मॉनिटर करता है। यह न वेबपेज पढ़ता है, न पासवर्ड, न निजी संदेश, और न नोटिफिकेशन कंटेंट सेव करता है।</string>
+
+    <string name="cd_app_logo">Peewee Block सुरक्षा लोगो</string>
+    <string name="cd_shield_status">सुरक्षा शील्ड स्थिति</string>
+    <string name="cd_back">वापस जाएँ</string>
+    <string name="cd_pin_show">PIN दिखाएँ</string>
+    <string name="cd_pin_hide">PIN छिपाएँ</string>
+
+    <string name="notification_channel_name">Security Alerts</string>
+    <string name="notification_channel_desc">Permission, integrity and database update alerts</string>
+</resources>

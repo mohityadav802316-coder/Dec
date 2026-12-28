@@ -1,0 +1,34 @@
+# Built application files
+*.apk
+*.aar
+*.ap_
+*.aab
+
+# Gradle & Build outputs
+.gradle/
+.kotlin/
+.build-outputs/
+build/
+app/build/
+
+# Local machine configuration
+local.properties
+
+# Android Studio / IntelliJ IDE files
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Keystores & signing secrets (keep debug.keystore.base64 if used by CI)
+*.jks
+*.keystore
+!debug.keystore.base64
+keystore.properties
+
+# OS / Misc
+.DS_Store
+Thumbs.db
+*.log
+.env
