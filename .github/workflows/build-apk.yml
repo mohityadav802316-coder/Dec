@@ -11,6 +11,7 @@ jobs:
   build-and-check:
     name: Code Check & APK Build
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -22,14 +23,115 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure & verify preinstalled Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK directory not found at $SDK_ROOT"
+            exit 1
+          fi
+
+          # Select a single canonical sdkmanager binary (no duplicate/conflicting downloads)
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          elif [ -d "$SDK_ROOT/cmdline-tools" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 \( -type f -o -type l \) -name sdkmanager -perm /111 | sort -V | tail -n 1 || true)"
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::No executable sdkmanager found under $SDK_ROOT/cmdline-tools"
+            ls -la "$SDK_ROOT" || true
+            exit 1
+          fi
+
+          SDKMANAGER_DIR="$(dirname "$SDKMANAGER")"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "$SDKMANAGER_DIR" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          echo "Using Android SDK: $SDK_ROOT"
+          echo "Using sdkmanager: $SDKMANAGER"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --version || true
+
+          # Accept licenses reliably without failing on SIGPIPE (exit 141) from `yes`
+          mkdir -p "$SDK_ROOT/licenses"
+          LICENSE_LOG="$(mktemp)"
+          LICENSE_OK=false
+          for attempt in 1 2 3; do
+            echo "Accepting Android SDK licenses (attempt $attempt/3)..."
+            set +o pipefail
+            if yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > "$LICENSE_LOG" 2>&1; then
+              set -o pipefail
+              LICENSE_OK=true
+              break
+            fi
+            set -o pipefail
+            echo "License check attempt $attempt failed:"
+            tail -n 30 "$LICENSE_LOG" || true
+            sleep 5
+          done
+          rm -f "$LICENSE_LOG"
+
+          if [ "$LICENSE_OK" != "true" ]; then
+            echo "::warning::sdkmanager --licenses returned non-zero (checking if license files already exist)"
+          fi
+
+          if [ ! -f "$SDK_ROOT/licenses/android-sdk-license" ]; then
+            echo "::error::Missing $SDK_ROOT/licenses/android-sdk-license after license acceptance."
+            ls -la "$SDK_ROOT/licenses" || true
+            exit 1
+          fi
+
+          # Install ONLY missing required SDK components (no redundant cmdline-tools download)
+          REQUIRED_PKGS=()
+          [ -d "$SDK_ROOT/platform-tools" ] || REQUIRED_PKGS+=("platform-tools")
+          [ -d "$SDK_ROOT/platforms/android-36" ] || REQUIRED_PKGS+=("platforms;android-36")
+          [ -d "$SDK_ROOT/build-tools/36.0.0" ] || REQUIRED_PKGS+=("build-tools;36.0.0")
+
+          if [ ${#REQUIRED_PKGS[@]} -gt 0 ]; then
+            echo "Installing missing SDK packages: ${REQUIRED_PKGS[*]}"
+            INSTALL_OK=false
+            for attempt in 1 2 3; do
+              if "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${REQUIRED_PKGS[@]}"; then
+                INSTALL_OK=true
+                break
+              fi
+              echo "SDK package install attempt $attempt failed; retrying in 10s..."
+              sleep 10
+            done
+            if [ "$INSTALL_OK" != "true" ]; then
+              echo "::error::Failed to install required Android SDK packages: ${REQUIRED_PKGS[*]}"
+              exit 1
+            fi
+          else
+            echo "All required SDK packages are already preinstalled."
+          fi
+
+          # Final verification of required SDK directories
+          for req in "platform-tools" "platforms/android-36" "build-tools/36.0.0"; do
+            if [ ! -d "$SDK_ROOT/$req" ]; then
+              echo "::error::Required SDK component missing after setup: $SDK_ROOT/$req"
+              exit 1
+            fi
+          done
+
+          echo "Android SDK ready:"
+          ls -1 "$SDK_ROOT/platforms"
+          ls -1 "$SDK_ROOT/build-tools"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare signing keystore for debugConfig
+        shell: bash
         run: |
+          set -euo pipefail
           if [ -f debug.keystore.base64 ]; then
             base64 --decode debug.keystore.base64 > debug.keystore
             echo "Decoded debug.keystore from debug.keystore.base64"
@@ -47,7 +149,9 @@ jobs:
           fi
 
       - name: Verify zero VPN code & restricted permissions
+        shell: bash
         run: |
+          set -euo pipefail
           if grep -rniE 'VpnService|BIND_VPN_SERVICE|DnsService|setAlwaysOnVpnPackage|FOREGROUND_SERVICE_SPECIAL_USE|READ_EXTERNAL_STORAGE|READ_MEDIA_IMAGES|READ_MEDIA_VIDEO' app/src/; then
             echo "::error::Disallowed VPN or broad storage reference found in app/src/"
             exit 1
@@ -58,13 +162,18 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Kotlin compile & Android Lint
-        run: ./gradlew :app:compileDebugKotlin :app:lintDebug --no-daemon
+        run: ./gradlew :app:compileDebugKotlin :app:lintDebug --no-daemon --stacktrace
 
-      - name: Build Debug & Release APKs
-        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Build Release APK
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
       - name: Inspect built APK files & checksums
+        shell: bash
         run: |
+          set -euo pipefail
           ls -lh app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk
           sha256sum app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk
 
